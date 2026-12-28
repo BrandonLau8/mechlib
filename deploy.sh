@@ -37,7 +37,7 @@ GIT_BRANCH="${GIT_BRANCH:-main}"
 
 echo "Pulling latest code from git..."
 ssh -i "$KEY_PATH" -o StrictHostKeyChecking=no ubuntu@$EC2_IP << ENDSSH
-  set -e
+  set -eo pipefail
 
   # Clone repo if it doesn't exist, otherwise pull latest
   if [ ! -d "/opt/mechlib/.git" ]; then
@@ -52,26 +52,32 @@ ssh -i "$KEY_PATH" -o StrictHostKeyChecking=no ubuntu@$EC2_IP << ENDSSH
 
   cd /opt/mechlib
 
-  # Fetch secrets from AWS Secrets Manager and create .env
+  # These hold credentials, so they are gitignored and must be created on the server once
+  for f in init.sql pgbouncer.ini userlist.txt; do
+    if [ ! -f "docker/\$f" ]; then
+      echo "Error: /opt/mechlib/docker/\$f is missing. See Quick Start in README.md."
+      exit 1
+    fi
+  done
+
+  # Fetch secrets (a JSON object) and convert them to the KEY='value' lines Compose reads.
+  # Written to a temp file first so a failed fetch leaves the working .env in place.
   echo "Fetching secrets from AWS Secrets Manager..."
+  umask 077
   aws secretsmanager get-secret-value \
     --secret-id mechlib/dev/env \
     --query SecretString \
-    --output text > .env
+    --output text | jq -r 'to_entries[] | "\(.key)=\(.value | @sh)"' > backend/.env.tmp
+  mv backend/.env.tmp backend/.env
 
-  # If using Docker Compose
-  if [ -f "docker-compose.yml" ]; then
-    echo "Restarting Docker containers..."
-    docker compose down
-    docker compose pull  # Pull latest images if needed
-    docker compose up -d --build
-  fi
-
-  # If using systemd service
-  # sudo systemctl restart mechlib
+  # --env-file supplies the PSQL_* values that compose.yaml interpolates
+  echo "Restarting Docker containers..."
+  cd docker
+  docker compose --env-file ../backend/.env down
+  docker compose --env-file ../backend/.env up -d --build
 
   echo "Deployment successful!"
 ENDSSH
 
 echo "Deployment complete!"
-echo "Check logs with: ssh -i $KEY_PATH ubuntu@$EC2_IP 'docker compose logs -f'"
+echo "Check logs with: ssh -i $KEY_PATH ubuntu@$EC2_IP 'docker logs -f mechlib-api'"

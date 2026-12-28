@@ -16,40 +16,33 @@ mechlib enables teams to upload images, embed custom metadata using ExifTool, st
 ## Architecture
 
 ```
-Office Network / Remote Access
 ┌─────────────────────────────┐
 │  Frontend (React + Vite)    │
-│  - Upload images            │
-│  - Add metadata             │
-│  - Search with hybrid mode  │
+│  - Upload, tag, search      │
 └──────────┬──────────────────┘
-           │ HTTPS (REST API)
+           │ REST API
            ↓
-┌─────────────────────────────┐
-│  AWS EC2                    │
-│  ┌─────────────────────┐   │
-│  │  FastAPI Backend    │   │
-│  │  - Image processing │   │
-│  │  - Google OAuth     │   │
-│  └──────┬──────────────┘   │
+┌─────────────────────────────┐        ┌─────────────────────┐
+│  AWS EC2                    │        │  AWS S3             │
+│  ┌─────────────────────┐    │        │  - Image files      │
+│  │  FastAPI backend    │────┼───────→│  - Presigned URLs   │
+│  └──────┬──────────────┘    │        └─────────────────────┘
 │         ↓                   │
-│  ┌─────────────────────┐   │
-│  │  PostgreSQL         │   │
-│  │  + pgvector         │   │
-│  │  + full-text search │   │
-│  └─────────────────────┘   │
+│  ┌─────────────────────┐    │
+│  │  pgbouncer          │    │
+│  └──────┬──────────────┘    │
 │         ↓                   │
-│  ┌─────────────────────┐   │
-│  │  S3 Storage         │   │
-│  │  - Image files      │   │
-│  │  - Presigned URLs   │   │
-│  └─────────────────────┘   │
+│  ┌─────────────────────┐    │
+│  │  PostgreSQL         │    │
+│  │  + pgvector         │    │
+│  │  + full-text search │    │
+│  └─────────────────────┘    │
 └─────────────────────────────┘
 ```
 
 **Deployment Model:**
-- **Frontend**: Can run locally (office) or be deployed to cloud
-- **Backend**: EC2 with FastAPI, PostgreSQL + pgvector, S3
+- **Frontend**: Runs locally at `localhost:5173`; other origins need a CORS change in `backend/src/api/main.py`
+- **Backend**: FastAPI and PostgreSQL + pgvector on EC2, images in S3
 - **Search**: Hybrid keyword + semantic search via REST API
 - **Auth**: Google OAuth 2.0 + JWT tokens
 
@@ -58,7 +51,7 @@ Office Network / Remote Access
 ### Prerequisites
 
 - Docker and Docker Compose
-- Node.js 18+ and npm
+- Node.js 20.19+ or 22.12+, and pnpm
 - AWS account with S3 bucket configured
 - OpenAI API key (or Gemini/Ollama for embeddings)
 - Google OAuth 2.0 credentials (for authentication)
@@ -71,32 +64,67 @@ Office Network / Remote Access
    cd mechlib
    ```
 
-2. **Configure backend environment:**
+2. **Configure backend environment** (from the repo root):
    ```bash
    cd backend
    cp .env.template .env
    # Edit .env with your configuration:
    # - AWS credentials and S3 bucket
-   # - PostgreSQL connection details
-   # - OpenAI API key (or other embedding provider)
+   # - PostgreSQL connection details, with PSQL_HOST=pgbouncer for Docker Compose
+   # - EMBEDDING_PROVIDER and EMBEDDING_MODEL (the template defaults to ollama), plus the API key
    # - Google OAuth client ID
    # - JWT secret key (generate with: openssl rand -hex 32)
    ```
 
-3. **Start backend services with Docker Compose:**
+3. **Create the Docker config files** in `docker/`. They hold credentials, so they are gitignored. Use the same database name, user, and password as `backend/.env`.
+
+   `docker/.env`:
+   ```bash
+   PSQL_USER=mechlib_user
+   PSQL_PASSWORD=your-secure-password
+   PSQL_DATABASE=mechlib
+   ```
+
+   `docker/userlist.txt`:
+   ```
+   "mechlib_user" "your-secure-password"
+   ```
+
+   `docker/pgbouncer.ini`:
+   ```ini
+   [databases]
+   mechlib = host=postgres port=5432 dbname=mechlib
+
+   [pgbouncer]
+   listen_addr = 0.0.0.0
+   listen_port = 6432
+   auth_type = plain
+   auth_file = /etc/pgbouncer/userlist.txt
+   pool_mode = transaction
+   max_client_conn = 100
+   default_pool_size = 20
+   ignore_startup_parameters = extra_float_digits
+   ```
+
+   `docker/init.sql`:
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS vector;
+   ```
+
+4. **Start backend services with Docker Compose** (from the repo root):
    ```bash
    cd docker
    docker compose up -d
    ```
    This starts:
-   - PostgreSQL + pgvector (port 5432)
+   - PostgreSQL + pgvector (port 5432, internal to the Docker network)
    - pgbouncer connection pooling (port 6432)
    - FastAPI server (port 8000)
 
-4. **Configure and start frontend:**
+5. **Configure and start frontend** (from the repo root):
    ```bash
    cd frontend
-   npm install
+   pnpm install
 
    # Create .env.local with API endpoint and Google OAuth client ID
    cat > .env.local << EOF
@@ -104,13 +132,13 @@ Office Network / Remote Access
    VITE_GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
    EOF
 
-   npm run dev
+   pnpm dev
    ```
    Access at http://localhost:5173
 
 ### Manual Backend Setup (Alternative)
 
-If you prefer not to use Docker Compose:
+To run FastAPI outside Docker, set `PSQL_HOST=localhost` in `backend/.env.local`, which takes precedence over `.env` and must hold the full configuration. PostgreSQL still has to be running.
 
 ```bash
 cd backend
@@ -148,13 +176,9 @@ Use the search interface in the frontend:
 1. Enter a natural language query (e.g., "red plastic keyboard switches")
 2. Configure search parameters:
    - **Results (k)**: Number of results to return (default: 10)
-   - **Score threshold**: Maximum distance (0.0-2.0, default: 0.5)
+   - **Score threshold**: Maximum distance (0.0-2.0, default: 1.0)
      - Lower = more strict, higher = more lenient
-   - **Hybrid search**: Enable to combine keyword + semantic (recommended)
-   - **Keyword weight**: Balance between keywords and semantics (0.0-1.0)
-     - 0.5 = equal weight (recommended)
-     - 1.0 = keyword only
-     - 0.0 = semantic only
+   - Hybrid search is always on in the UI; API callers can set `use_hybrid: false`
 3. View results with images, metadata, and relevance scores
 
 ### API Endpoints
@@ -175,8 +199,8 @@ Deploy to AWS EC2 for ~$23/month:
 **Infrastructure:**
 - EC2 t3.small instance with Docker + PostgreSQL + pgvector
 - S3 bucket for images
-- S3 bucket for database backups (90-day retention)
-- Security groups (restrict FastAPI to authorized IPs)
+- S3 bucket for database backups (deleted after 365 days)
+- Security group opening SSH (22) and pgbouncer (6432) only; reaching FastAPI remotely needs a port 8000 rule
 
 **Deploy with Terraform:**
 ```bash
@@ -185,14 +209,16 @@ terraform init
 terraform plan
 terraform apply
 
-# Push code and restart services
+# Pull the latest code on EC2 (discards local changes there) and restart services
 cd ..
 ./deploy.sh
 ```
 
+`deploy.sh` overwrites `backend/.env` on the server with the `mechlib/dev/env` secret from AWS Secrets Manager. Before the first deploy completes, create `init.sql`, `pgbouncer.ini`, and `userlist.txt` in `/opt/mechlib/docker/` (see Quick Start), and set `PSQL_HOST` to `pgbouncer` in the secret.
+
 **Frontend Deployment Options:**
-1. **Local only**: Run `npm run dev` in office (no hosting costs)
-2. **Cloud hosting**: Build and deploy to S3 + CloudFront, Netlify, or Vercel
+1. **Local only**: Run `pnpm dev` (no hosting costs)
+2. **Cloud hosting**: Build and deploy to S3 + CloudFront, Netlify, or Vercel, after adding the origin to CORS in `backend/src/api/main.py`
 
 ## Project Structure
 
@@ -208,8 +234,8 @@ mechlib/
 │   │   │   └── vector_store.py (hybrid search)
 │   │   └── api/
 │   │       ├── main.py      # FastAPI app
-│   │       ├── auth.py      # Google OAuth + JWT
-│   │       └── routers/     # API endpoints
+│   │       ├── schemas.py   # Request/response models
+│   │       └── routers/     # auth.py (Google OAuth + JWT), image.py
 │   ├── config.py            # Configuration management
 │   ├── .ExifTool_config     # Custom XMP namespace
 │   └── pyproject.toml       # Dependencies (use uv)
@@ -217,12 +243,12 @@ mechlib/
 │   ├── src/
 │   │   ├── components/      # React components
 │   │   │   ├── ImageUploader.tsx
-│   │   │   ├── MetadataForm.tsx
-│   │   │   ├── SearchInterface.tsx
+│   │   │   ├── Processor.tsx        # Metadata form, upload + process
+│   │   │   ├── SearchComponent.tsx
+│   │   │   ├── Gallery.tsx
 │   │   │   └── Login.tsx
 │   │   ├── contexts/        # React context (auth)
-│   │   ├── hooks/           # Custom hooks
-│   │   └── lib/             # API client, types
+│   │   └── lib/             # Class name helper
 │   └── package.json
 ├── terraform/               # AWS infrastructure as code
 │   ├── ec2.tf
@@ -273,8 +299,8 @@ AWS_PROFILE=default
 AWS_REGION=us-east-1
 
 # PostgreSQL (pgvector)
-PSQL_HOST=localhost
-PSQL_PORT=6432  # pgbouncer port (use 5432 for direct PostgreSQL)
+PSQL_HOST=pgbouncer  # localhost when running FastAPI outside Docker
+PSQL_PORT=6432  # pgbouncer port
 PSQL_DATABASE=mechlib
 PSQL_USER=your-username
 PSQL_PASSWORD=your-password
@@ -316,15 +342,15 @@ mechlib uses **hybrid search** to combine keyword matching and semantic understa
    - Finds conceptually similar images
    - Works even with different terminology
 
-3. **Hybrid Combination**: Merges both results
-   - Keyword matches boost semantic scores
-   - Configurable weighting (keyword_weight parameter)
-   - Best of both approaches
+3. **Hybrid Combination**: Re-ranks the semantic results
+   - Keyword matches reduce the distance by up to 0.3, by keyword rank
+   - Keyword matches outside the semantic candidates (top 3 × k) are not returned
+   - The API accepts `keyword_weight` but ignores it
 
 **Why hybrid?**
 - Pure keyword search misses conceptual matches
 - Pure semantic search may miss exact term matches
-- Hybrid provides precise keyword matching + conceptual similarity
+- Hybrid ranks exact term matches higher among conceptually similar images
 
 ## Tech Stack
 
@@ -339,9 +365,9 @@ mechlib uses **hybrid search** to combine keyword matching and semantic understa
 - PyJWT for token management
 
 **Frontend:**
-- React 18 with Vite
+- React 19 with Vite
 - TailwindCSS for styling
-- Axios for API calls
+- Fetch API for backend calls
 - React Dropzone for file uploads
 - React OAuth Google for authentication
 
@@ -352,15 +378,7 @@ mechlib uses **hybrid search** to combine keyword matching and semantic understa
 
 ## Development
 
-**Run tests:**
-```bash
-cd backend
-source .venv/bin/activate
-pytest -v
-
-# Run specific test
-pytest test/test_vector_store.py -v
-```
+**Tests:** none in the repo yet. `uv sync --extra dev` installs pytest.
 
 **Add dependencies:**
 ```bash
@@ -371,16 +389,16 @@ uv add package-name  # Use uv, NOT pip
 **Frontend development:**
 ```bash
 cd frontend
-npm run dev      # Development server
-npm run build    # Production build
-npm run preview  # Preview production build
-npm run lint     # Lint code
+pnpm dev      # Development server
+pnpm build    # Production build
+pnpm preview  # Preview production build
+pnpm lint     # Lint code
 ```
 
 **Database management:**
 ```bash
 # Access PostgreSQL in Docker
-docker exec -it mechlib-postgres psql -U mechlib -d mechlib
+docker exec -it mechlib-postgres psql -U mechlib_user -d mechlib  # Use your PSQL_USER
 
 # View tables
 \dt
@@ -397,10 +415,10 @@ WHERE table_name = 'mechlib_images' AND column_name = 'search_vector';
 ## Security
 
 **Access Control:**
-- FastAPI backend: Restrict to authorized IPs via AWS Security Groups
-- Google OAuth: Only allow authorized Google accounts/domains
+- FastAPI backend: Port 8000 is closed in the Terraform security group; restrict it to authorized IPs if you open it
+- Google OAuth: The backend accepts any valid Google account; limit who can sign in through the Google OAuth consent screen
 - JWT tokens: 24-hour expiration (configurable)
-- All API endpoints require authentication
+- All image endpoints require a JWT; `/`, `/s3_health`, `/vectordb_health`, and `/auth/google` do not
 
 **Credentials:**
 - `.env` files contain secrets and MUST NOT be committed (verify `.gitignore`)
@@ -410,7 +428,7 @@ WHERE table_name = 'mechlib_images' AND column_name = 'search_vector';
 
 **Data Protection:**
 - S3 presigned URLs expire after 1 hour (configurable)
-- CORS configured to allow only authorized origins
+- CORS allows only `localhost:5173` and `127.0.0.1:5173`
 - Database passwords should be rotated regularly
 - Use HTTPS in production (not HTTP)
 
@@ -444,7 +462,7 @@ lsof -i :5432 :6432 :8000
 
 # Reset and restart
 cd docker
-docker compose down -v
+docker compose down -v  # WARNING: deletes the database volume
 docker compose up -d
 ```
 
@@ -456,13 +474,13 @@ docker compose up -d
 **Authentication errors:**
 - Verify `GOOGLE_CLIENT_ID` matches in both backend and frontend `.env` files
 - Check authorized origins in Google Cloud Console
-- Ensure JWT_SECRET_KEY is set in backend `.env`
+- Ensure `JWT_SECRET_KEY` is set in backend `.env`; the API refuses to start if it is empty or a sample value
 - Check browser console for specific error messages
 
 **Search returns no results:**
 - Verify images were successfully processed and uploaded
 - Check database: `SELECT COUNT(*) FROM mechlib_images;`
-- Try lowering `score_threshold` (e.g., 1.0 for lenient matching)
+- Try raising `score_threshold` (e.g., 1.2); it is a maximum distance, so higher is more lenient
 - Check logs: `docker compose logs -f api`
 
 **ExifTool errors:**
@@ -485,7 +503,7 @@ docker compose up -d
 
 ## License
 
-MIT License - see LICENSE file for details
+MIT License (LICENSE file not added yet)
 
 ## Contributing
 
