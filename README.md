@@ -13,38 +13,13 @@ mechlib enables teams to upload images, embed custom metadata using ExifTool, st
 - **REST API**: FastAPI backend with Google OAuth authentication
 - **Cost-Effective**: ~$23/month production deployment using pgvector on AWS EC2
 
+## Docs
+
+- [Architecture](docs/architecture.md): how the pieces fit together, and how upload, search, and login work
+
 ## Architecture
 
-```
-┌─────────────────────────────┐
-│  Frontend (React + Vite)    │
-│  - Upload, tag, search      │
-└──────────┬──────────────────┘
-           │ REST API
-           ↓
-┌─────────────────────────────┐        ┌─────────────────────┐
-│  AWS EC2                    │        │  AWS S3             │
-│  ┌─────────────────────┐    │        │  - Image files      │
-│  │  FastAPI backend    │────┼───────→│  - Presigned URLs   │
-│  └──────┬──────────────┘    │        └─────────────────────┘
-│         ↓                   │
-│  ┌─────────────────────┐    │
-│  │  pgbouncer          │    │
-│  └──────┬──────────────┘    │
-│         ↓                   │
-│  ┌─────────────────────┐    │
-│  │  PostgreSQL         │    │
-│  │  + pgvector         │    │
-│  │  + full-text search │    │
-│  └─────────────────────┘    │
-└─────────────────────────────┘
-```
-
-**Deployment Model:**
-- **Frontend**: Runs locally at `localhost:5173`; other origins need a CORS change in `backend/src/api/main.py`
-- **Backend**: FastAPI and PostgreSQL + pgvector on EC2, images in S3
-- **Search**: Hybrid keyword + semantic search via REST API
-- **Auth**: Google OAuth 2.0 + JWT tokens
+The React frontend calls a FastAPI backend, which stores images in S3 and search data in PostgreSQL. See [Components](docs/architecture.md#components) and [Where it runs](docs/architecture.md#where-it-runs).
 
 ## Quick Start
 
@@ -222,42 +197,7 @@ cd ..
 
 ## Project Structure
 
-```
-mechlib/
-├── backend/                 # Python backend
-│   ├── src/
-│   │   ├── mechlib/         # Core library
-│   │   │   ├── metadata_fetcher.py
-│   │   │   ├── img_fetcher.py
-│   │   │   ├── img_processor.py
-│   │   │   ├── s3_store.py
-│   │   │   └── vector_store.py (hybrid search)
-│   │   └── api/
-│   │       ├── main.py      # FastAPI app
-│   │       ├── schemas.py   # Request/response models
-│   │       └── routers/     # auth.py (Google OAuth + JWT), image.py
-│   ├── config.py            # Configuration management
-│   ├── .ExifTool_config     # Custom XMP namespace
-│   └── pyproject.toml       # Dependencies (use uv)
-├── frontend/                # React frontend
-│   ├── src/
-│   │   ├── components/      # React components
-│   │   │   ├── ImageUploader.tsx
-│   │   │   ├── Processor.tsx        # Metadata form, upload + process
-│   │   │   ├── SearchComponent.tsx
-│   │   │   ├── Gallery.tsx
-│   │   │   └── Login.tsx
-│   │   ├── contexts/        # React context (auth)
-│   │   └── lib/             # Class name helper
-│   └── package.json
-├── terraform/               # AWS infrastructure as code
-│   ├── ec2.tf
-│   ├── s3-data.tf
-│   ├── s3-backup.tf
-│   └── security_groups.tf
-└── docker/                  # Docker Compose for local dev
-    └── compose.yaml
-```
+See [Components](docs/architecture.md#components) for the main files and folders.
 
 ## Custom XMP Metadata
 
@@ -330,27 +270,7 @@ VITE_GOOGLE_CLIENT_ID=your-google-client-id.apps.googleusercontent.com
 
 ## Hybrid Search System
 
-mechlib uses **hybrid search** to combine keyword matching and semantic understanding:
-
-**How it works:**
-1. **Keyword Search**: PostgreSQL full-text search with GIN index
-   - Searches across all metadata fields
-   - Fast exact/partial word matching
-   - Automatically updated via database triggers
-
-2. **Semantic Search**: Vector embeddings with cosine similarity
-   - Finds conceptually similar images
-   - Works even with different terminology
-
-3. **Hybrid Combination**: Re-ranks the semantic results
-   - Keyword matches reduce the distance by up to 0.3, by keyword rank
-   - Keyword matches outside the semantic candidates (top 3 × k) are not returned
-   - The API accepts `keyword_weight` but ignores it
-
-**Why hybrid?**
-- Pure keyword search misses conceptual matches
-- Pure semantic search may miss exact term matches
-- Hybrid ranks exact term matches higher among conceptually similar images
+Search ranks images by meaning, then moves up those that also match the query's words. See [Search](docs/architecture.md#search).
 
 ## Tech Stack
 
