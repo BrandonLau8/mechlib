@@ -79,7 +79,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.removeItem('user')
     }
 
-    const getAuthHeaders = () => {
+    const getAuthHeaders = (): Record<string, string> => {
         if (!accessToken) {
             return {}
         }

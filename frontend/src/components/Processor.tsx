@@ -50,7 +50,6 @@ export function Processor({
 }: ProcessorProps) {
     const { getAuthHeaders } = useAuth()
     const [isProcessing, setIsProcessing] = useState(false)
-    const [processingFiles, setProcessingFiles] = useState<Set<number>>(new Set())
     const [successMessage, setSuccessMessage] = useState<string | null>(null)
     const [errorMessage, setErrorMessage] = useState<string | null>(null)
     const [abortController, setAbortController] = useState<AbortController | null>(null)
@@ -163,7 +162,6 @@ export function Processor({
             }
         } finally {
             setIsProcessing(false)
-            setProcessingFiles(new Set())
             setAbortController(null)
         }
     }
@@ -173,7 +171,6 @@ export function Processor({
             abortController.abort()
         }
         setIsProcessing(false)
-        setProcessingFiles(new Set())
         setAbortController(null)
     }
 
