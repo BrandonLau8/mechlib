@@ -29,6 +29,21 @@ JWT_ALGORITHM = config.jwt_algorithm
 JWT_EXPIRATION_HOURS = config.jwt_expiration_hours
 GOOGLE_CLIENT_ID = config.google_client_id
 
+# Sample values from .env.template, README.md, and secrets.json.template. They are public,
+# so a token signed with one can be forged. Keep in sync with those files.
+PLACEHOLDER_JWT_KEYS = {
+    "your-secret-key-here-replace-with-generated-key",
+    "your-secret-key",
+    "generate-with-openssl-rand-hex-32",
+}
+
+# PyJWT signs and accepts tokens with an empty key, which would let anyone forge a login.
+# Checked here rather than in config.py because the MCP server shares config and needs no JWT key.
+if not JWT_SECRET_KEY.strip() or JWT_SECRET_KEY.strip() in PLACEHOLDER_JWT_KEYS:
+    raise RuntimeError(
+        "JWT_SECRET_KEY is not set or is a sample value. Generate one with: openssl rand -hex 32"
+    )
+
 # ============================================================================
 # Helper Functions
 # ============================================================================

@@ -393,7 +393,7 @@ def search_images(request: SearchRequest, user:dict=Depends(get_current_user)):
 
 
 @router.put("/update-metadata", response_model=UpdateMetadataResponse)
-def update_metadata(request: UpdateMetadataRequest):
+def update_metadata(request: UpdateMetadataRequest, user: dict = Depends(get_current_user)):
     """
     Update metadata for an image in the vector database and S3.
 
@@ -406,6 +406,7 @@ def update_metadata(request: UpdateMetadataRequest):
 
     Args:
         request: UpdateMetadataRequest with s3_uri and fields to update
+        user: Authenticated user from the Bearer JWT; missing or invalid tokens are rejected
 
     Returns:
         UpdateMetadataResponse with update confirmation
@@ -562,12 +563,13 @@ def update_metadata(request: UpdateMetadataRequest):
 
 
 @router.delete("/delete-image", response_model=DeleteImageResponse)
-def delete_image(request: DeleteImageRequest):
+def delete_image(request: DeleteImageRequest, user: dict = Depends(get_current_user)):
     """
     Delete an image from S3 and vector database.
 
     Args:
         request: DeleteImageRequest with s3_uri and filename
+        user: Authenticated user from the Bearer JWT; missing or invalid tokens are rejected
 
     Returns:
         DeleteImageResponse with deletion status
