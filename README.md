@@ -16,6 +16,7 @@ mechlib enables teams to upload images, embed custom metadata using ExifTool, st
 ## Docs
 
 - [Architecture](docs/architecture.md): how the pieces fit together, and how upload, search, and login work
+- [Demo](docs/demo.md): find a part photo by the feature it shows
 
 ## Architecture
 
