@@ -27,6 +27,22 @@ UPLOAD_DIR.mkdir(exist_ok=True)
 # Helper Functions
 # ============================================================================
 
+def is_uploaded_file(path_str: str) -> bool:
+    """Check that a client-supplied path is an existing file inside UPLOAD_DIR.
+
+    /process copies the file to S3 and then deletes it, so any other path would let a
+    signed-in user read or delete files on the server. Symlinks and ".." are resolved first.
+
+    Args:
+        path_str: Path sent by the client, normally one returned by /upload.
+
+    Returns:
+        True only for a regular file whose real location is under UPLOAD_DIR.
+    """
+    path = Path(path_str).resolve()
+    return path.is_relative_to(UPLOAD_DIR.resolve()) and path.is_file()
+
+
 def get_document_by_s3_uri(s3_uri: str):
     """
     Find a document in the vector database by S3 URI using direct SQL query.
@@ -138,8 +154,8 @@ async def upload_images(files: list[UploadFile] = File(...), directory: Optional
                     detail=f"Unsupported file format: {f.filename}. Supported: {ImageFetcher.SUPPORTED_FORMATS}"
                 )
 
-            # Save to upload directory
-            file_path = UPLOAD_DIR / f.filename
+            # Keep only the final name: a client-sent "../x.png" would otherwise escape UPLOAD_DIR
+            file_path = UPLOAD_DIR / Path(f.filename).name
 
 
             # Use shutil for efficient file copying
@@ -176,15 +192,15 @@ def process_images(request: ProcessRequest, user:dict=Depends(get_current_user))
     2. Uploading images to S3
 
     Args:
-        request: ProcessRequest containing full paths and metadata
+        request: ProcessRequest with metadata and the file paths returned by /upload
 
     Returns:
         ProcessResponse with processing results and S3 URIs
     """
     try:
-        # Validate all paths exist
+        # Same 404 for missing and out-of-bounds paths, so clients can't probe for server files
         for path_str in request.paths:
-            if not Path(path_str).exists():
+            if not is_uploaded_file(path_str):
                 raise HTTPException(
                     status_code=404,
                     detail=f"File not found: {path_str}"
