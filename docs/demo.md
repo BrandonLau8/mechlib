@@ -14,7 +14,7 @@ remember which photo shows it or open them one by one.
 Upload a photo of a nasal rinse device whose water tank twists onto the body
 with a bayonet connection, then find it by searching for that feature.
 
-**Not run yet.** Each expected result below comes from reading the code.
+**Last run:** 2026-12-28 (`163704a`), with an empty database, OpenAI's `text-embedding-3-small`, and the real S3 bucket. Every step worked. Step 1 used a test sign-in, so the Google screen itself was not checked.
 
 - **Input:** `mechlib_test/navage_bayonetfeature.jpeg`
 - **Before you start:** the API and frontend are running and you can sign in; see [Quick Start](../README.md#quick-start). Use a separate database and S3 bucket, because this adds a real image and searches show everything already stored.
@@ -28,14 +28,25 @@ with a bayonet connection, then find it by searching for that feature.
    - **Process:** Injection Molding
    - **Mechanism:** `Bayonet`
    - **Person:** any text; the API replaces it with your sign-in email
-4. In **Search**, enter `bayonet` and search, leaving the other settings alone — "Found 1 image(s) matching your query" appears above the photo and its description. The count is higher if the database holds other images.
-5. Search again for `twist-lock tank` — the photo appears again, although "twist-lock" isn't in its description.
+4. In **Search**, set **Score Threshold** to `0.6` and search for `bayonet` — "Found 1 image(s) matching your query" appears above the photo and its description. The count is higher if the database holds other images.
+5. Search for `twist-lock tank` — the photo appears again, although "twist-lock" isn't in its description.
+6. Search for `laptop charger` — "No images found with distance <= 0.6" appears.
 
-- **Result:** the same photo is found by its exact feature name and by a description of what it does.
-- **If it fails:** if step 4 finds nothing, raise the score threshold; it is a maximum distance. For anything else, see [Troubleshooting](../README.md#troubleshooting).
-- **Clean up:** hover over the photo in the results and click the trash icon. This deletes it from S3 and the database.
+Keep the threshold at 0.6. At the default of 1.0, `laptop charger` returns the photo too, because its distance is about 0.91. `bayonet` scores about 0.36 and `twist-lock tank` about 0.56; lower is closer.
+
+- **Result:** the photo is found by its exact feature name and by a description of what it does, but not by an unrelated search.
+- **If it fails:** if step 4 or 5 finds nothing, raise the score threshold slightly; it is a maximum distance, and other embedding models score differently. For anything else, see [Troubleshooting](../README.md#troubleshooting).
+- **Clean up:** hover over the photo in the results and click the trash icon, then confirm. "Image deleted successfully" appears, and the photo is gone from S3 and the database.
 
 How it works: [upload](architecture.md#one-upload-end-to-end) and [search](architecture.md#search).
+
+## Screens
+
+- `docs/images/demo-search.png`
+  - shows: step 5, where the photo is found without its exact words
+  - retake: repeat step 5 with a sample account and an otherwise empty database
+
+![Search for "twist-lock tank" returning the Navage photo](images/demo-search.png)
 
 ## Say it like this
 
