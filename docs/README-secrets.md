@@ -13,7 +13,6 @@ Edit `secrets.json` with your actual credentials:
 ```json
 {
   "AWS_S3_BUCKET": "mechlib-images-prod",
-  "AWS_PROFILE": "default",
   "AWS_REGION": "us-east-1",
   "PSQL_HOST": "pgbouncer",
   "PSQL_PORT": "6432",
@@ -34,6 +33,8 @@ Edit `secrets.json` with your actual credentials:
 ```
 
 `JWT_SECRET_KEY` is required: the API refuses to start if it is empty or still the sample value. Generate one with `openssl rand -hex 32`.
+
+Leave `AWS_PROFILE` out. EC2 has no AWS profiles, so setting it makes S3 access fail with `ProfileNotFound`; without it, the API uses the server's IAM role.
 
 ## Step 2: Apply Terraform to create the secret
 

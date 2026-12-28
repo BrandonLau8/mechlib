@@ -22,26 +22,29 @@ Claude will generate an HTML gallery with your search results.
 - Python 3.12+ installed
 - Virtual environment set up with dependencies:
   ```bash
-  cd /home/brandonlau/Documents/mechlib
-  uv sync --extra mcp
+  cd /path/to/mechlib/backend
+  uv sync
   ```
 
 ### 3. Environment Variables
-Ensure your `.env` file contains:
+The server reads `backend/.env.local` if it exists, otherwise `backend/.env`. It needs:
 ```env
-# Pinecone Vector Database
-PINECONE_API_KEY=<your-key>
-PINECONE_INDEX_NAME=mechlib-embeddings
-PINECONE_REGION=us-east-1
+# PostgreSQL, through pgbouncer. Use localhost because this server runs outside Docker.
+PSQL_HOST=localhost
+PSQL_PORT=6432
+PSQL_DATABASE=mechlib
+PSQL_USER=<username>
+PSQL_PASSWORD=<password>
 
 # AWS S3
 AWS_S3_BUCKET=<bucket-name>
 AWS_PROFILE=<profile-name>
 AWS_REGION=us-east-1
 
-# Embedding Configuration
-EMBEDDING_PROVIDER=ollama
-EMBEDDING_MODEL=nomic-embed-text
+# Embedding Configuration (must match the settings used to index the images)
+EMBEDDING_PROVIDER=openai
+EMBEDDING_MODEL=text-embedding-3-small
+OPENAI_API_KEY=<your-key>
 ```
 
 ## Setup Steps
@@ -67,39 +70,14 @@ EMBEDDING_MODEL=nomic-embed-text
 
 Edit the config file and add the `mechlib` server:
 
-```json
-{
-  "mcpServers": {
-    "mechlib": {
-      "command": "python",
-      "args": [
-        "/home/brandonlau/Documents/mechlib/backend/mcp_server.py"
-      ],
-      "env": {
-        "PYTHONPATH": "/home/brandonlau/Documents/mechlib"
-      }
-    }
-  }
-}
-```
-
-**Important Notes:**
-- Use absolute paths (not `~` or relative paths)
-- On Windows, use forward slashes or escaped backslashes: `C:/Users/...` or `C:\\Users\\...`
-- If you have multiple MCP servers, add them as additional entries in `mcpServers`
-
-### Step 3: Using Virtual Environment (Recommended)
-
-If you're using a virtual environment, modify the configuration to use the venv Python:
-
 **macOS/Linux:**
 ```json
 {
   "mcpServers": {
     "mechlib": {
-      "command": "/home/brandonlau/Documents/mechlib/backend/.venv/bin/python",
+      "command": "/path/to/mechlib/backend/.venv/bin/python",
       "args": [
-        "/home/brandonlau/Documents/mechlib/backend/mcp_server.py"
+        "/path/to/mechlib/backend/mcp_server.py"
       ]
     }
   }
@@ -120,7 +98,12 @@ If you're using a virtual environment, modify the configuration to use the venv 
 }
 ```
 
-### Step 4: Restart Claude Desktop
+**Important Notes:**
+- Use absolute paths (not `~` or relative paths)
+- On Windows, use forward slashes or escaped backslashes: `C:/Users/...` or `C:\\Users\\...`
+- If you have multiple MCP servers, add them as additional entries in `mcpServers`
+
+### Step 3: Restart Claude Desktop
 
 1. Quit Claude Desktop completely
 2. Relaunch the application
@@ -150,19 +133,16 @@ Claude should:
 
 The search generates an HTML gallery at:
 ```
-/home/brandonlau/Documents/mechlib/gallery.html
+/tmp/mechlib_gallery.html
 ```
 
-Open it in your browser:
+Open it in your browser (each search overwrites it):
 ```bash
 # macOS
-open /home/brandonlau/Documents/mechlib/gallery.html
+open /tmp/mechlib_gallery.html
 
 # Linux
-xdg-open /home/brandonlau/Documents/mechlib/gallery.html
-
-# Windows
-start gallery.html
+xdg-open /tmp/mechlib_gallery.html
 ```
 
 ## Usage Examples
@@ -179,8 +159,8 @@ Search for "aluminum parts" and return 10 results
 
 ### Adjust Similarity Threshold
 ```
-Search for "plastic components" with a score threshold of 0.5
-(Lower threshold = more permissive results)
+Search for "plastic components" with a score threshold of 0.8
+(Higher threshold = more permissive results)
 ```
 
 ## Tool Parameters
@@ -190,14 +170,17 @@ The `search_images` tool accepts:
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `query` | string | required | Natural language search query |
-| `k` | integer | 3 | Number of results to return |
-| `score_threshold` | float | 0.7 | Minimum similarity score (0.0-1.0) |
+| `k` | integer | 3 | Number of results to return (max 50) |
+| `score_threshold` | float | 0.5 | Maximum cosine distance (0.0-2.0); lower is stricter |
+| `use_hybrid` | boolean | true | Boost results that also match keywords |
+| `keyword_weight` | float | 0.5 | Accepted but has no effect |
 
 **Score Threshold Guide:**
-- `0.9-1.0`: Very strict, only near-exact matches
-- `0.7-0.8`: Good balance (recommended)
-- `0.5-0.6`: More permissive, broader results
-- `0.0-0.4`: Very permissive, may include irrelevant results
+- `0.3-0.4`: Very strict, only near-identical matches
+- `0.5`: Very relevant results (default)
+- `0.6-0.7`: Relevant, with some flexibility
+- `0.8`: Includes loosely related images
+- `1.0+`: Very permissive
 
 ## Troubleshooting
 
@@ -210,22 +193,22 @@ tail -f /tmp/mechlib_mcp.log
 
 **Common issues:**
 - Incorrect file paths (must be absolute)
-- Missing dependencies (run `uv sync --extra mcp`)
+- Missing dependencies (run `uv sync` in `backend/`)
 - Python version mismatch (need 3.12+)
 - Environment variables not set
 
 ### "No Module Named X" Error
 
-Install MCP dependencies:
+Install the dependencies:
 ```bash
-cd /home/brandonlau/Documents/mechlib
-uv sync --extra mcp
+cd /path/to/mechlib/backend
+uv sync
 ```
 
 ### Connection Refused / Server Crash
 
-1. Check environment variables in `.env`
-2. Verify Pinecone API key is valid
+1. Check the variables listed in Prerequisites
+2. Check that the database is running: `docker compose ps` in `docker/`
 3. Verify AWS credentials are configured:
    ```bash
    aws configure --profile mechlib-dev
@@ -233,22 +216,12 @@ uv sync --extra mcp
 
 ### Search Returns No Results
 
-**If score threshold is too high:**
-- Try lowering `score_threshold` to 0.5 or 0.6
+**If the score threshold is too low:**
+- Try raising `score_threshold` to 0.7 or 0.8
 - The MCP server will tell you if results were filtered out
 
 **If no images in database:**
-- Run the main workflow to add images first:
-  ```bash
-  python backend/main.py
-  ```
-
-### Permission Denied
-
-Make sure the MCP server script is readable:
-```bash
-chmod +x /home/brandonlau/Documents/mechlib/backend/mcp_server.py
-```
+- Upload images through the frontend first (see Usage in the [README](../README.md#usage))
 
 ## Advanced Configuration
 
@@ -273,33 +246,32 @@ You can run multiple MCP servers simultaneously:
 
 ### Custom Logging Location
 
-Edit `backend/mcp_server.py` line 17 to change log location:
+Edit `backend/mcp_server.py` line 18 to change log location:
 ```python
 filename='/your/custom/path/mechlib_mcp.log',
 ```
 
 ### Environment-Specific Configuration
 
-You can set different environment variables per MCP server:
+You can set different environment variables per MCP server. They override the `.env` files:
 
 ```json
 {
   "mcpServers": {
     "mechlib-dev": {
-      "command": "python",
-      "args": ["/path/to/mcp_server.py"],
+      "command": "/path/to/mechlib/backend/.venv/bin/python",
+      "args": ["/path/to/mechlib/backend/mcp_server.py"],
       "env": {
-        "PYTHONPATH": "/path/to/mechlib",
-        "PINECONE_INDEX_NAME": "mechlib-dev",
+        "PSQL_HOST": "localhost",
         "AWS_PROFILE": "mechlib-dev"
       }
     },
     "mechlib-prod": {
-      "command": "python",
-      "args": ["/path/to/mcp_server.py"],
+      "command": "/path/to/mechlib/backend/.venv/bin/python",
+      "args": ["/path/to/mechlib/backend/mcp_server.py"],
       "env": {
-        "PYTHONPATH": "/path/to/mechlib",
-        "PINECONE_INDEX_NAME": "mechlib-prod",
+        "PSQL_HOST": "your-ec2-ip",
+        "PSQL_PASSWORD": "your-production-password",
         "AWS_PROFILE": "mechlib-prod"
       }
     }
@@ -320,7 +292,7 @@ To remove the MCP server:
 - **MCP Protocol Documentation**: https://modelcontextprotocol.io
 - **FastMCP Documentation**: https://github.com/jlowin/fastmcp
 - **Claude Desktop Download**: https://claude.ai/download
-- **Project Documentation**: See `backend/CLAUDE.md` for full system details
+- **Project Documentation**: See [architecture.md](architecture.md) for how the system works
 
 ## Support
 
@@ -330,8 +302,8 @@ If you encounter issues:
 2. Verify all prerequisites are met
 3. Test the MCP server manually:
    ```bash
-   cd /home/brandonlau/Documents/mechlib
-   python backend/mcp_server.py
+   cd /path/to/mechlib/backend
+   .venv/bin/python mcp_server.py
    ```
 4. Check that your vector database has images indexed
 
@@ -339,7 +311,7 @@ If you encounter issues:
 
 After setup:
 
-1. **Add Images**: Use `python backend/main.py` to process and index images
+1. **Add Images**: Upload and process images in the frontend
 2. **Search Images**: Ask Claude Desktop to search your database
 3. **Adjust Thresholds**: Experiment with different score thresholds for better results
 4. **View Galleries**: Open generated HTML files to see search results
