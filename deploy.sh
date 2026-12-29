@@ -74,7 +74,7 @@ ssh -i "$KEY_PATH" -o StrictHostKeyChecking=no ubuntu@$EC2_IP << ENDSSH
   echo "Restarting Docker containers..."
   cd docker
   docker compose --env-file ../backend/.env down
-  docker compose --env-file ../backend/.env up -d --build
+  BIND_ADDR=0.0.0.0 docker compose --env-file ../backend/.env up -d --build
 
   echo "Deployment successful!"
 ENDSSH

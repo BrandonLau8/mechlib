@@ -28,7 +28,7 @@ services: # template on how to run containers
       - ./pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
       - ./userlist.txt:/etc/pgbouncer/userlist.txt:ro
     ports:
-      - "0.0.0.0:6432:6432"
+      - "${BIND_ADDR:-127.0.0.1}:6432:6432"
     depends_on:
       - postgres
     restart: unless-stopped
@@ -41,7 +41,7 @@ services: # template on how to run containers
     env_file:
       - ../backend/.env  # Load main .env file
     ports:
-      - "0.0.0.0:8000:8000"  # Expose API
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"  # Private unless BIND_ADDR is set (deploy.sh does)
     depends_on:
       - pgbouncer
     restart: unless-stopped
